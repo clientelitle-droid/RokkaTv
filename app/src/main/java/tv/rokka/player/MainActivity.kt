@@ -157,7 +157,7 @@ class MainActivity : Activity() {
         var group = ""
         var logo = ""
         var id = ""
-        val attributePattern = Regex("""([\\w-]+)=\"([^\"]*)\""")
+                val attributePattern = Regex("""([\\w-]+)="([^"]*)"""")
 
         content.lineSequence().forEach { raw ->
             val line = raw.trim().removePrefix("\uFEFF")
