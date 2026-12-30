@@ -2,21 +2,22 @@
 
 Reproductor IPTV Android independiente y ligero.
 
-## Estado inicial
+## Estado 0.2.0
 
 - Aplicación Android nativa en Kotlin.
 - Carga de listas M3U mediante URL HTTP/HTTPS.
-- Lista de canales y reproducción con AndroidX Media3.
+- Lectura de metadatos M3U: nombre, grupo, logo e identificador del canal.
+- Reproducción con AndroidX Media3.
+- Redirecciones HTTP, límites de tiempo y mensajes de error más claros.
 - Sin anuncios propios, analítica ni rastreadores añadidos.
-- Compilación automática con GitHub Actions.
+
+## Catálogo Xuper
+
+RokkaTV todavía no incluye el catálogo de Xuper. La comparación técnica está documentada en [docs/XUPER_COMPARISON.md](docs/XUPER_COMPARISON.md). La integración del catálogo requiere una fuente y acceso autorizados por su proveedor; no se incluyen tokens extraídos, credenciales ajenas ni recursos propietarios.
 
 ## Compilar
 
 En GitHub abre **Actions**, ejecuta **Android APK** o espera a que termine la compilación después de un cambio. El artefacto se publica con el nombre **RokkaTV**.
-
-## Alcance
-
-Esta primera versión es un reproductor local de listas M3U. No incluye un catálogo remoto ni credenciales de servicios de terceros. Para integrar un catálogo se necesita una API o fuente autorizada.
 
 ## Requisitos
 
