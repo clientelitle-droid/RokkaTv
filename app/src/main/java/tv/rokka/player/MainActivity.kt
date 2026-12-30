@@ -1,0 +1,184 @@
+package tv.rokka.player
+
+import android.app.Activity
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+data class TvChannel(val name: String, val streamUrl: String)
+
+class MainActivity : Activity() {
+    private val io = Executors.newSingleThreadExecutor()
+    private var player: ExoPlayer? = null
+    private lateinit var status: TextView
+    private lateinit var list: LinearLayout
+    private lateinit var urlInput: EditText
+    private lateinit var playerView: PlayerView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.rgb(16, 18, 26)
+        window.navigationBarColor = Color.rgb(16, 18, 26)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(16, 18, 26))
+            setPadding(16, 12, 16, 12)
+        }
+        val heading = TextView(this).apply {
+            text = "ROKKA TV"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 4, 0, 12)
+        }
+        root.addView(heading)
+
+        urlInput = EditText(this).apply {
+            hint = "Pega la URL de tu lista M3U"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setPadding(12, 8, 12, 8)
+            setBackgroundColor(Color.rgb(37, 42, 58))
+        }
+        root.addView(urlInput, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        val load = Button(this).apply {
+            text = "CARGAR LISTA"
+            setOnClickListener { loadPlaylist(urlInput.text.toString().trim()) }
+        }
+        root.addView(load)
+
+        status = TextView(this).apply {
+            text = "Carga una lista M3U para ver tus canales."
+            textSize = 13f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, 8, 0, 8)
+        }
+        root.addView(status)
+
+        playerView = PlayerView(this).apply {
+            useController = true
+            setBackgroundColor(Color.BLACK)
+        }
+        root.addView(playerView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(210)
+        ))
+
+        val label = TextView(this).apply {
+            text = "CANALES"
+            textSize = 13f
+            setTextColor(Color.rgb(32, 201, 151))
+            setPadding(0, 14, 0, 8)
+        }
+        root.addView(label)
+
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { addView(list) }
+        root.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        setContentView(root)
+    }
+
+    private fun loadPlaylist(address: String) {
+        if (address.isBlank() || !(address.startsWith("https://") || address.startsWith("http://"))) {
+            status.text = "Introduce una dirección HTTP o HTTPS válida."
+            return
+        }
+        status.text = "Descargando y leyendo lista…"
+        io.execute {
+            try {
+                val connection = URL(address).openConnection() as HttpURLConnection
+                connection.connectTimeout = 12000
+                connection.readTimeout = 15000
+                connection.setRequestProperty("User-Agent", "RokkaTV/0.1")
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                connection.disconnect()
+                val channels = parseM3u(body)
+                runOnUiThread {
+                    list.removeAllViews()
+                    channels.forEach { channel ->
+                        val item = Button(this).apply {
+                            text = channel.name
+                            isAllCaps = false
+                            setOnClickListener { play(channel) }
+                        }
+                        list.addView(item, LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                        ))
+                    }
+                    status.text = if (channels.isEmpty()) "No se encontraron canales en la lista."
+                    else "Lista cargada: ${channels.size} canales."
+                }
+            } catch (error: Exception) {
+                runOnUiThread { status.text = "No se pudo cargar la lista. Revisa la URL y la conexión." }
+            }
+        }
+    }
+
+    private fun parseM3u(content: String): List<TvChannel> {
+        val result = mutableListOf<TvChannel>()
+        var name: String? = null
+        content.lineSequence().forEach { raw ->
+            val line = raw.trim()
+            when {
+                line.startsWith("#EXTINF", ignoreCase = true) -> {
+                    name = line.substringAfterLast(',', "Canal").trim().ifBlank { "Canal" }
+                }
+                line.isNotBlank() && !line.startsWith("#") && name != null -> {
+                    if (line.startsWith("http://") || line.startsWith("https://")) {
+                        result.add(TvChannel(name!!, line))
+                    }
+                    name = null
+                }
+            }
+        }
+        return result
+    }
+
+    private fun play(channel: TvChannel) {
+        try {
+            if (player == null) {
+                player = ExoPlayer.Builder(this).build().also { playerView.player = it }
+            }
+            player?.setMediaItem(MediaItem.fromUri(channel.streamUrl))
+            player?.prepare()
+            player?.play()
+            status.text = "Reproduciendo: ${channel.name}"
+        } catch (error: Exception) {
+            status.text = "No se pudo iniciar este canal."
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onStop() {
+        super.onStop()
+        player?.pause()
+    }
+
+    override fun onDestroy() {
+        playerView.player = null
+        player?.release()
+        player = null
+        io.shutdownNow()
+        super.onDestroy()
+    }
+}
