@@ -17,7 +17,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-data class TvChannel(val name: String, val streamUrl: String)
+data class TvChannel(
+    val name: String,
+    val streamUrl: String,
+    val group: String = "",
+    val logo: String = "",
+    val id: String = ""
+)
 
 class MainActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
@@ -104,19 +110,24 @@ class MainActivity : Activity() {
         }
         status.text = "Descargando y leyendo lista…"
         io.execute {
+            var connection: HttpURLConnection? = null
             try {
-                val connection = URL(address).openConnection() as HttpURLConnection
+                connection = URL(address).openConnection() as HttpURLConnection
                 connection.connectTimeout = 12000
-                connection.readTimeout = 15000
-                connection.setRequestProperty("User-Agent", "RokkaTV/0.1")
-                val body = connection.inputStream.bufferedReader().use { it.readText() }
-                connection.disconnect()
+                connection.readTimeout = 20000
+                connection.instanceFollowRedirects = true
+                connection.setRequestProperty("User-Agent", "RokkaTV/0.2")
+                connection.setRequestProperty("Accept", "application/x-mpegURL, audio/x-mpegurl, */*")
+                val code = connection.responseCode
+                if (code !in 200..299) error("HTTP $code")
+                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (body.length > 8 * 1024 * 1024) error("La lista supera el límite de 8 MB")
                 val channels = parseM3u(body)
                 runOnUiThread {
                     list.removeAllViews()
                     channels.forEach { channel ->
                         val item = Button(this).apply {
-                            text = channel.name
+                            text = if (channel.group.isBlank()) channel.name else "${channel.group} · ${channel.name}"
                             isAllCaps = false
                             setOnClickListener { play(channel) }
                         }
@@ -124,11 +135,18 @@ class MainActivity : Activity() {
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                         ))
                     }
-                    status.text = if (channels.isEmpty()) "No se encontraron canales en la lista."
-                    else "Lista cargada: ${channels.size} canales."
+                    val groups = channels.map { it.group }.filter { it.isNotBlank() }.distinct().size
+                    status.text = if (channels.isEmpty()) "No se encontraron canales válidos en la lista."
+                    else "Lista cargada: ${channels.size} canales · ${groups} grupos."
                 }
             } catch (error: Exception) {
-                runOnUiThread { status.text = "No se pudo cargar la lista. Revisa la URL y la conexión." }
+                val message = error.message?.take(100).orEmpty()
+                runOnUiThread {
+                    status.text = if (message.isBlank()) "No se pudo cargar la lista. Revisa la URL y la conexión."
+                    else "Error al cargar la lista: $message"
+                }
+            } finally {
+                connection?.disconnect()
             }
         }
     }
@@ -136,17 +154,35 @@ class MainActivity : Activity() {
     private fun parseM3u(content: String): List<TvChannel> {
         val result = mutableListOf<TvChannel>()
         var name: String? = null
+        var group = ""
+        var logo = ""
+        var id = ""
+        val attributePattern = Regex("""([\\w-]+)=\"([^\"]*)\""")
+
         content.lineSequence().forEach { raw ->
-            val line = raw.trim()
+            val line = raw.trim().removePrefix("\uFEFF")
             when {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
-                    name = line.substringAfterLast(',', "Canal").trim().ifBlank { "Canal" }
+                    val metadata = line.substringBefore(',', "")
+                    name = line.substringAfter(',', "").trim().ifBlank { "Canal" }
+                    val attributes = attributePattern.findAll(metadata).associate {
+                        it.groupValues[1].lowercase() to it.groupValues[2]
+                    }
+                    group = attributes["group-title"].orEmpty()
+                    logo = attributes["tvg-logo"].orEmpty()
+                    id = attributes["tvg-id"].orEmpty()
+                }
+                line.startsWith("#EXTGRP:", ignoreCase = true) -> {
+                    group = line.substringAfter(':').trim()
                 }
                 line.isNotBlank() && !line.startsWith("#") && name != null -> {
-                    if (line.startsWith("http://") || line.startsWith("https://")) {
-                        result.add(TvChannel(name!!, line))
+                    if (line.startsWith("http://", true) || line.startsWith("https://", true)) {
+                        result.add(TvChannel(name!!, line, group, logo, id))
                     }
                     name = null
+                    group = ""
+                    logo = ""
+                    id = ""
                 }
             }
         }
