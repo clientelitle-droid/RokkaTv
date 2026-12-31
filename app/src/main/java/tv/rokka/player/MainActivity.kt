@@ -242,10 +242,10 @@ class MainActivity : Activity() {
             val line = raw.trim().removePrefix("\uFEFF")
             when {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
-                    val metadata = line.substringBefore(',', "")
+                    val metadata = line.substringBefore(',')
                     name = line.substringAfter(',', "").trim().ifBlank { "Canal" }
-        val attributePattern = Regex("""([\w-]+)="([^"]*)"""")
-                        it.groupValues[1].lowercase() to it.groupValues[2]
+                    val attributes = attributePattern.findAll(metadata).associate { match ->
+                        match.groupValues[1].lowercase() to match.groupValues[2]
                     }
                     group = attributes["group-title"].orEmpty()
                     logo = attributes["tvg-logo"].orEmpty()
