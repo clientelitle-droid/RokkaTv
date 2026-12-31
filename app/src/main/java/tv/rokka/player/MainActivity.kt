@@ -10,6 +10,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.text.Editable
+import android.text.TextWatcher
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -33,6 +35,10 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var urlInput: EditText
     private lateinit var playerView: PlayerView
+    private lateinit var searchInput: EditText
+    private lateinit var groupBar: LinearLayout
+    private var allChannels: List<TvChannel> = emptyList()
+    private var selectedGroup: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,6 +102,36 @@ class MainActivity : Activity() {
         }
         root.addView(label)
 
+        searchInput = EditText(this).apply {
+            hint = "Buscar canal o categoría"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setPadding(12, 6, 12, 6)
+            setBackgroundColor(Color.rgb(37, 42, 58))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    renderChannels()
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        root.addView(searchInput)
+
+        groupBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val groupScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(groupBar)
+        }
+        root.addView(groupScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { addView(list) }
         root.addView(scroll, LinearLayout.LayoutParams(
@@ -136,17 +172,9 @@ class MainActivity : Activity() {
                 }
                 val channels = parseM3u(body)
                 runOnUiThread {
-                    list.removeAllViews()
-                    channels.forEach { channel ->
-                        val item = Button(this).apply {
-                            text = if (channel.group.isBlank()) channel.name else "${channel.group} · ${channel.name}"
-                            isAllCaps = false
-                            setOnClickListener { play(channel) }
-                        }
-                        list.addView(item, LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                        ))
-                    }
+                    allChannels = channels
+                    selectedGroup = ""
+                    renderChannels()
                     val groups = channels.map { it.group }.filter { it.isNotBlank() }.distinct().size
                     status.text = if (channels.isEmpty()) "No se encontraron canales válidos en la lista."
                     else "Lista cargada: ${channels.size} canales · ${groups} grupos."
@@ -160,6 +188,44 @@ class MainActivity : Activity() {
             } finally {
                 connection?.disconnect()
             }
+        }
+    }
+
+    private fun renderChannels() {
+        if (!::list.isInitialized) return
+        val groups = allChannels.map { it.group }.filter { it.isNotBlank() }.distinct().sorted()
+        groupBar.removeAllViews()
+        (listOf("") + groups).forEach { group ->
+            val button = Button(this).apply {
+                text = if (group.isBlank()) "Todos" else group
+                isAllCaps = false
+                textSize = 11f
+                setOnClickListener {
+                    selectedGroup = group
+                    renderChannels()
+                }
+            }
+            groupBar.addView(button)
+        }
+
+        val query = if (::searchInput.isInitialized) searchInput.text.toString().trim() else ""
+        val filtered = allChannels.filter { channel ->
+            (selectedGroup.isBlank() || channel.group == selectedGroup) &&
+                (query.isBlank() || channel.name.contains(query, true) || channel.group.contains(query, true))
+        }
+        list.removeAllViews()
+        filtered.forEach { channel ->
+            val item = Button(this).apply {
+                text = if (channel.group.isBlank()) channel.name else "${channel.group} · ${channel.name}"
+                isAllCaps = false
+                setOnClickListener { play(channel) }
+            }
+            list.addView(item, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        if (allChannels.isNotEmpty()) {
+            status.text = "Mostrando ${filtered.size} de ${allChannels.size} canales"
         }
     }
 
