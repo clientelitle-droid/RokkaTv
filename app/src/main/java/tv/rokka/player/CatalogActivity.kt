@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -21,7 +20,7 @@ class CatalogActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var endpoint: EditText
     private lateinit var list: ListView
-    private lateinit var adapter: ArrayAdapter<String>
+    private lateinit var adapter: CatalogAdapter
     private var allItems: List<CatalogItem> = emptyList()
     private var visibleItems: List<CatalogItem> = emptyList()
     private var selectedType = "all"
@@ -111,7 +110,7 @@ class CatalogActivity : Activity() {
             })
         }
         root.addView(search)
-        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
+        adapter = CatalogAdapter(this)
         list = ListView(this).apply {
             this.adapter = this@CatalogActivity.adapter
             setBackgroundColor(Color.rgb(16, 18, 26))
@@ -134,12 +133,7 @@ class CatalogActivity : Activity() {
             (selectedType == "all" || it.normalizedType == selectedType) &&
                 (query.isBlank() || it.title.contains(query, true) || it.category.contains(query, true))
         }
-        adapter.clear()
-        adapter.addAll(visibleItems.map {
-            val meta = listOf(it.year, it.category).filter { value -> value.isNotBlank() }.joinToString(" · ")
-            "${it.title}\n${if (meta.isBlank()) it.normalizedType.uppercase() else meta}"
-        })
-        adapter.notifyDataSetChanged()
+        adapter.submit(visibleItems)
     }
 
     private fun showDetails(item: CatalogItem) {
@@ -194,6 +188,7 @@ class CatalogActivity : Activity() {
 
     override fun onDestroy() {
         io.shutdownNow()
+        if (::adapter.isInitialized) adapter.close()
         super.onDestroy()
     }
 }
