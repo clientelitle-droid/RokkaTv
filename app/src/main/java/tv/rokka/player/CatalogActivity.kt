@@ -5,14 +5,13 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
-import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import android.widget.ScrollView
 import java.util.concurrent.Executors
 
 class CatalogActivity : Activity() {
@@ -44,6 +43,7 @@ class CatalogActivity : Activity() {
         })
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         nav.addView(makeButton("TV EN VIVO") { finish() }, LinearLayout.LayoutParams(0, -2, 1f))
+        nav.addView(makeButton("TODO") { selectedType = "all"; render() }, LinearLayout.LayoutParams(0, -2, 1f))
         nav.addView(makeButton("PELÍCULAS") { selectedType = "movie"; render() }, LinearLayout.LayoutParams(0, -2, 1f))
         nav.addView(makeButton("SERIES") { selectedType = "series"; render() }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(nav)
@@ -71,19 +71,7 @@ class CatalogActivity : Activity() {
                 status.text = "Falta la dirección de la fuente autorizada."
             } else {
                 prefs.edit().putString("endpoint", url).apply()
-                status.text = "Conectando con la fuente…"
-                io.execute {
-                    try {
-                        val result = CatalogRepository.load(url)
-                        runOnUiThread {
-                            allItems = result
-                            render()
-                            status.text = "Catálogo recibido: ${result.size} elementos."
-                        }
-                    } catch (e: Exception) {
-                        runOnUiThread { status.text = "No se pudo cargar: ${e.message ?: "error de conexión"}" }
-                    }
-                }
+                connectCatalog(url)
             }
         })
         status = TextView(this).apply {
@@ -118,6 +106,24 @@ class CatalogActivity : Activity() {
         }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        val savedEndpoint = prefs.getString("endpoint", "").orEmpty()
+        if (savedEndpoint.isNotBlank()) connectCatalog(savedEndpoint)
+    }
+
+    private fun connectCatalog(url: String) {
+        status.text = "Conectando con la fuente…"
+        io.execute {
+            try {
+                val result = CatalogRepository.load(url)
+                runOnUiThread {
+                    allItems = result
+                    render()
+                    status.text = "Catálogo recibido: ${result.size} elementos."
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "No se pudo cargar: ${e.message ?: "error de conexión"}" }
+            }
+        }
     }
 
     private fun makeButton(label: String, action: () -> Unit) = Button(this).apply {
@@ -152,8 +158,9 @@ class CatalogActivity : Activity() {
             setTextColor(Color.LTGRAY)
             setPadding(0, 10, 0, 10)
         })
+        val scroll = ScrollView(this).apply { addView(content) }
         val dialog = AlertDialog.Builder(this)
-            .setView(content)
+            .setView(scroll)
             .setNegativeButton("Cerrar", null)
         if (item.normalizedType == "series") {
             item.seasons.forEach { season ->
