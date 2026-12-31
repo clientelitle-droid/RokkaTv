@@ -69,6 +69,12 @@ class MainActivity : Activity() {
             setPadding(0, 4, 0, 12)
         }
         root.addView(heading)
+        val catalogButton = Button(this).apply {
+            text = "ABRIR CATÁLOGO · PELÍCULAS Y SERIES"
+            isAllCaps = false
+            setOnClickListener { startActivity(Intent(this@MainActivity, CatalogActivity::class.java)) }
+        }
+        root.addView(catalogButton)
 
         urlInput = EditText(this).apply {
             hint = "Pega la URL de tu lista M3U/M3U8"
