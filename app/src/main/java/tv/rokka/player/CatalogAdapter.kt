@@ -11,6 +11,7 @@ import android.widget.BaseAdapter
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -81,8 +82,22 @@ class CatalogAdapter(private val activity: Activity) : BaseAdapter() {
                             connection.readTimeout = 10000
                             connection.instanceFollowRedirects = true
                             connection.inputStream.use { input ->
-                                val bytes = input.readBytes()
-                                if (bytes.size > 3 * 1024 * 1024) null else {
+                                val output = ByteArrayOutputStream()
+                                val buffer = ByteArray(8192)
+                                var total = 0
+                                var valid = true
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    if (total > 3 * 1024 * 1024) {
+                                        valid = false
+                                        break
+                                    }
+                                    output.write(buffer, 0, count)
+                                }
+                                if (!valid) null else {
+                                    val bytes = output.toByteArray()
                                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                                     val sample = if (bounds.outWidth > 256 || bounds.outHeight > 360) 2 else 1
