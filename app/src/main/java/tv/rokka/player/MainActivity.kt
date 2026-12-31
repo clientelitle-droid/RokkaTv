@@ -1,7 +1,9 @@
 package tv.rokka.player
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -21,6 +23,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -38,6 +41,9 @@ class MainActivity : Activity() {
     private var allChannels: List<TvChannel> = emptyList()
     private var displayedChannels: List<TvChannel> = emptyList()
     private var selectedGroup: String = ""
+    private var currentChannelName: String = ""
+    private val openPlaylistRequest = 4102
+    private val maxPlaylistBytes = 8 * 1024 * 1024
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,7 +65,7 @@ class MainActivity : Activity() {
         root.addView(heading)
 
         urlInput = EditText(this).apply {
-            hint = "Pega la URL de tu lista M3U"
+            hint = "Pega la URL de tu lista M3U/M3U8"
             setSingleLine(true)
             textSize = 14f
             setTextColor(Color.WHITE)
@@ -71,14 +77,21 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
 
+        val sourceActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val load = Button(this).apply {
-            text = "CARGAR LISTA"
+            text = "CARGAR URL"
             setOnClickListener { loadPlaylist(urlInput.text.toString().trim()) }
         }
-        root.addView(load)
+        sourceActions.addView(load, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val openFile = Button(this).apply {
+            text = "ABRIR ARCHIVO"
+            setOnClickListener { openPlaylistPicker() }
+        }
+        sourceActions.addView(openFile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(sourceActions)
 
         status = TextView(this).apply {
-            text = "Carga una lista M3U. Las conexiones HTTP no cifradas son menos seguras."
+            text = "Carga una lista M3U/M3U8 por URL o desde tu dispositivo."
             textSize = 13f
             setTextColor(Color.LTGRAY)
             setPadding(0, 8, 0, 8)
@@ -111,9 +124,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(37, 42, 58))
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    renderChannels()
-                }
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { renderChannels() }
                 override fun afterTextChanged(s: Editable?) {}
             })
         }
@@ -145,6 +156,49 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun openPlaylistPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "audio/x-mpegurl", "application/vnd.apple.mpegurl",
+                "application/x-mpegURL", "text/plain", "application/octet-stream"
+            ))
+        }
+        try {
+            startActivityForResult(intent, openPlaylistRequest)
+        } catch (_: Exception) {
+            status.text = "No se pudo abrir el selector de archivos."
+        }
+    }
+
+    @Deprecated("Using the platform document picker for compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != openPlaylistRequest || resultCode != RESULT_OK) return
+        data?.data?.let { loadLocalPlaylist(it) }
+    }
+
+    private fun loadLocalPlaylist(uri: Uri) {
+        status.text = "Leyendo lista del dispositivo…"
+        io.execute {
+            try {
+                val body = contentResolver.openInputStream(uri)?.use { readLimited(it) }
+                    ?: error("No se pudo abrir el archivo")
+                val displayName = uri.lastPathSegment?.substringAfterLast('/')?.take(70)
+                    ?.takeIf { it.isNotBlank() } ?: "archivo local"
+                val channels = M3uParser.parse(body)
+                runOnUiThread { applyPlaylist(channels, displayName) }
+            } catch (error: Exception) {
+                val message = error.message?.take(100).orEmpty()
+                runOnUiThread {
+                    status.text = if (message.isBlank()) "No se pudo leer la lista seleccionada."
+                    else "Error al leer la lista: $message"
+                }
+            }
+        }
+    }
+
     private fun loadPlaylist(address: String) {
         if (address.isBlank() || !(address.startsWith("https://", true) || address.startsWith("http://", true))) {
             status.text = "Introduce una dirección HTTP o HTTPS válida."
@@ -158,32 +212,13 @@ class MainActivity : Activity() {
                 connection.connectTimeout = 12000
                 connection.readTimeout = 20000
                 connection.instanceFollowRedirects = true
-                connection.setRequestProperty("User-Agent", "RokkaTV/0.3")
+                connection.setRequestProperty("User-Agent", "RokkaTV/0.4")
                 connection.setRequestProperty("Accept", "application/x-mpegURL, audio/x-mpegurl, */*")
                 val code = connection.responseCode
                 if (code !in 200..299) error("HTTP $code")
-                val body = connection.inputStream.use { input ->
-                    val output = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var total = 0
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > 8 * 1024 * 1024) error("La lista supera el límite de 8 MB")
-                        output.write(buffer, 0, count)
-                    }
-                    output.toString(Charsets.UTF_8.name())
-                }
+                val body = connection.inputStream.use { readLimited(it) }
                 val channels = M3uParser.parse(body)
-                runOnUiThread {
-                    allChannels = channels
-                    selectedGroup = ""
-                    renderChannels()
-                    val groups = channels.map { it.group }.filter { it.isNotBlank() }.distinct().size
-                    status.text = if (channels.isEmpty()) "No se encontraron canales válidos en la lista."
-                    else "Lista cargada: ${channels.size} canales · ${groups} grupos."
-                }
+                runOnUiThread { applyPlaylist(channels, address) }
             } catch (error: Exception) {
                 val message = error.message?.take(100).orEmpty()
                 runOnUiThread {
@@ -194,6 +229,29 @@ class MainActivity : Activity() {
                 connection?.disconnect()
             }
         }
+    }
+
+    private fun readLimited(input: InputStream): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            if (total > maxPlaylistBytes) error("La lista supera el límite de 8 MB")
+            output.write(buffer, 0, count)
+        }
+        return output.toString(Charsets.UTF_8.name())
+    }
+
+    private fun applyPlaylist(channels: List<TvChannel>, source: String) {
+        allChannels = channels
+        selectedGroup = ""
+        renderChannels()
+        val groups = channels.map { it.group }.filter { it.isNotBlank() }.distinct().size
+        status.text = if (channels.isEmpty()) "No se encontraron canales válidos en la lista."
+        else "Lista cargada: \${channels.size} canales · $groups grupos."
     }
 
     private fun renderChannels() {
@@ -220,29 +278,28 @@ class MainActivity : Activity() {
         }
         adapter.clear()
         adapter.addAll(displayedChannels.map { channel ->
-            if (channel.group.isBlank()) channel.name else "${channel.group} · ${channel.name}"
+            if (channel.group.isBlank()) channel.name else "\${channel.group} · \${channel.name}"
         })
         adapter.notifyDataSetChanged()
-        if (allChannels.isNotEmpty()) {
-            status.text = "Mostrando ${displayedChannels.size} de ${allChannels.size} canales"
-        }
+        if (allChannels.isNotEmpty()) status.text = "Mostrando \${displayedChannels.size} de \${allChannels.size} canales"
     }
 
     private fun play(channel: TvChannel) {
         try {
+            currentChannelName = channel.name
             if (player == null) {
                 player = ExoPlayer.Builder(this).build().also { exo ->
                     playerView.player = exo
                     exo.addListener(object : Player.Listener {
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             when (playbackState) {
-                                Player.STATE_BUFFERING -> status.text = "Conectando: ${displayedChannels.firstOrNull { it.streamUrl == exo.currentMediaItem?.localConfiguration?.uri.toString() }?.name.orEmpty()}…"
-                                Player.STATE_READY -> status.text = "Reproductor listo."
-                                Player.STATE_ENDED -> status.text = "La transmisión ha terminado."
+                                Player.STATE_BUFFERING -> status.text = "Conectando: $currentChannelName…"
+                                Player.STATE_READY -> status.text = "Reproduciendo: $currentChannelName"
+                                Player.STATE_ENDED -> status.text = "La transmisión de $currentChannelName ha terminado."
                             }
                         }
                         override fun onPlayerError(error: PlaybackException) {
-                            status.text = "Error de reproducción: ${error.errorCodeName}"
+                            status.text = "No se pudo reproducir $currentChannelName: \${error.errorCodeName}"
                         }
                     })
                 }
@@ -250,8 +307,8 @@ class MainActivity : Activity() {
             player?.setMediaItem(MediaItem.fromUri(channel.streamUrl))
             player?.prepare()
             player?.play()
-            status.text = "Conectando: ${channel.name}…"
-        } catch (error: Exception) {
+            status.text = "Conectando: \${channel.name}…"
+        } catch (_: Exception) {
             status.text = "No se pudo iniciar este canal."
         }
     }
