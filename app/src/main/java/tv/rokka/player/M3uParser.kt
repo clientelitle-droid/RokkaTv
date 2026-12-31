@@ -9,7 +9,7 @@ data class TvChannel(
 )
 
 object M3uParser {
-    private val attributePattern = Regex("""([\\w-]+)="([^"]*)"""")
+    private val attributePattern = Regex("""([\w-]+)="([^"]*)"""")
 
     fun parse(content: String): List<TvChannel> {
         val result = mutableListOf<TvChannel>()
@@ -19,7 +19,7 @@ object M3uParser {
         var id = ""
 
         content.lineSequence().forEach { raw ->
-            val line = raw.trim().removePrefix("\\uFEFF")
+            val line = raw.trim().removePrefix("\uFEFF")
             when {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
                     val delimiter = findTitleDelimiter(line)
