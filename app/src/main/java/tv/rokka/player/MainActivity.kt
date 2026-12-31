@@ -251,7 +251,7 @@ class MainActivity : Activity() {
         renderChannels()
         val groups = channels.map { it.group }.filter { it.isNotBlank() }.distinct().size
         status.text = if (channels.isEmpty()) "No se encontraron canales válidos en la lista."
-        else "Lista cargada: \${channels.size} canales · $groups grupos."
+        else "Lista cargada: ${channels.size} canales · $groups grupos."
     }
 
     private fun renderChannels() {
@@ -278,10 +278,10 @@ class MainActivity : Activity() {
         }
         adapter.clear()
         adapter.addAll(displayedChannels.map { channel ->
-            if (channel.group.isBlank()) channel.name else "\${channel.group} · \${channel.name}"
+            if (channel.group.isBlank()) channel.name else "${channel.group} · ${channel.name}"
         })
         adapter.notifyDataSetChanged()
-        if (allChannels.isNotEmpty()) status.text = "Mostrando \${displayedChannels.size} de \${allChannels.size} canales"
+        if (allChannels.isNotEmpty()) status.text = "Mostrando ${displayedChannels.size} de ${allChannels.size} canales"
     }
 
     private fun play(channel: TvChannel) {
@@ -299,7 +299,7 @@ class MainActivity : Activity() {
                             }
                         }
                         override fun onPlayerError(error: PlaybackException) {
-                            status.text = "No se pudo reproducir $currentChannelName: \${error.errorCodeName}"
+                            status.text = "No se pudo reproducir $currentChannelName: ${error.errorCodeName}"
                         }
                     })
                 }
@@ -307,7 +307,7 @@ class MainActivity : Activity() {
             player?.setMediaItem(MediaItem.fromUri(channel.streamUrl))
             player?.prepare()
             player?.play()
-            status.text = "Conectando: \${channel.name}…"
+            status.text = "Conectando: ${channel.name}…"
         } catch (_: Exception) {
             status.text = "No se pudo iniciar este canal."
         }
