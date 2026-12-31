@@ -223,10 +223,8 @@ class MainActivity : Activity() {
             try {
                 val body = contentResolver.openInputStream(uri)?.use { readLimited(it) }
                     ?: error("No se pudo abrir el archivo")
-                val displayName = uri.lastPathSegment?.substringAfterLast('/')?.take(70)
-                    ?.takeIf { it.isNotBlank() } ?: "archivo local"
                 val channels = M3uParser.parse(body)
-                runOnUiThread { applyPlaylist(channels, displayName) }
+                runOnUiThread { applyPlaylist(channels, uri.toString()) }
             } catch (error: Exception) {
                 val message = error.message?.take(100).orEmpty()
                 runOnUiThread {
