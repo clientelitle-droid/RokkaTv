@@ -13,6 +13,7 @@ import android.widget.TextView
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -120,8 +121,19 @@ class MainActivity : Activity() {
                 connection.setRequestProperty("Accept", "application/x-mpegURL, audio/x-mpegurl, */*")
                 val code = connection.responseCode
                 if (code !in 200..299) error("HTTP $code")
-                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                if (body.length > 8 * 1024 * 1024) error("La lista supera el límite de 8 MB")
+                val body = connection.inputStream.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 8 * 1024 * 1024) error("La lista supera el límite de 8 MB")
+                        output.write(buffer, 0, count)
+                    }
+                    output.toString(Charsets.UTF_8.name())
+                }
                 val channels = parseM3u(body)
                 runOnUiThread {
                     list.removeAllViews()
