@@ -2,6 +2,7 @@ package tv.rokka.player
 
 import android.app.Activity
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -42,11 +43,16 @@ class MainActivity : Activity() {
     private var displayedChannels: List<TvChannel> = emptyList()
     private var selectedGroup: String = ""
     private var currentChannelName: String = ""
+    private lateinit var preferences: SharedPreferences
+    private val favoriteUrls = linkedSetOf<String>()
+    private var favoritesOnly = false
     private val openPlaylistRequest = 4102
     private val maxPlaylistBytes = 8 * 1024 * 1024
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        preferences = getSharedPreferences("rokka_library", MODE_PRIVATE)
+        favoriteUrls.addAll(preferences.getStringSet("favorites", emptySet()) ?: emptySet())
         window.statusBarColor = Color.rgb(16, 18, 26)
         window.navigationBarColor = Color.rgb(16, 18, 26)
 
@@ -112,7 +118,17 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(32, 201, 151))
             setPadding(0, 14, 0, 8)
         }
+        val favoritesButton = Button(this).apply {
+            text = "★ FAVORITOS"
+            isAllCaps = false
+            setOnClickListener {
+                favoritesOnly = !favoritesOnly
+                text = if (favoritesOnly) "★ MOSTRANDO FAVORITOS" else "★ FAVORITOS"
+                renderChannels()
+            }
+        }
         root.addView(label)
+        root.addView(favoritesButton)
 
         searchInput = EditText(this).apply {
             hint = "Buscar canal o categoría"
@@ -149,11 +165,29 @@ class MainActivity : Activity() {
             setOnItemClickListener { _: AdapterView<*>, _, position: Int, _ ->
                 displayedChannels.getOrNull(position)?.let { play(it) }
             }
+            setOnItemLongClickListener { _, _, position, _ ->
+                displayedChannels.getOrNull(position)?.let { channel ->
+                    if (!favoriteUrls.add(channel.streamUrl)) favoriteUrls.remove(channel.streamUrl)
+                    preferences.edit().putStringSet("favorites", favoriteUrls.toSet()).apply()
+                    status.text = if (channel.streamUrl in favoriteUrls) "Añadido a favoritos: ${channel.name}" else "Quitado de favoritos: ${channel.name}"
+                    renderChannels()
+                }
+                true
+            }
         }
         root.addView(list, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
         setContentView(root)
+        val savedSource = preferences.getString("playlist_source", null)
+        if (!savedSource.isNullOrBlank()) {
+            if (savedSource.startsWith("http://", true) || savedSource.startsWith("https://", true)) {
+                urlInput.setText(savedSource)
+                loadPlaylist(savedSource)
+            } else {
+                loadLocalPlaylist(Uri.parse(savedSource))
+            }
+        }
     }
 
     private fun openPlaylistPicker() {
@@ -176,7 +210,11 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != openPlaylistRequest || resultCode != RESULT_OK) return
-        data?.data?.let { loadLocalPlaylist(it) }
+        data?.data?.let { uri ->
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+            preferences.edit().putString("playlist_source", uri.toString()).apply()
+            loadLocalPlaylist(uri)
+        }
     }
 
     private fun loadLocalPlaylist(uri: Uri) {
@@ -247,6 +285,7 @@ class MainActivity : Activity() {
 
     private fun applyPlaylist(channels: List<TvChannel>, source: String) {
         allChannels = channels
+        preferences.edit().putString("playlist_source", source).apply()
         selectedGroup = ""
         renderChannels()
         val groups = channels.map { it.group }.filter { it.isNotBlank() }.distinct().size
@@ -273,7 +312,8 @@ class MainActivity : Activity() {
 
         val query = if (::searchInput.isInitialized) searchInput.text.toString().trim() else ""
         displayedChannels = allChannels.filter { channel ->
-            (selectedGroup.isBlank() || channel.group == selectedGroup) &&
+            (!favoritesOnly || channel.streamUrl in favoriteUrls) &&
+                (selectedGroup.isBlank() || channel.group == selectedGroup) &&
                 (query.isBlank() || channel.name.contains(query, true) || channel.group.contains(query, true))
         }
         adapter.clear()
