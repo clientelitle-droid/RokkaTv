@@ -5,15 +5,19 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.HorizontalScrollView
-import android.widget.ScrollView
+import android.widget.ListView
 import android.widget.TextView
 import android.text.Editable
 import android.text.TextWatcher
+import android.widget.AdapterView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.io.ByteArrayOutputStream
@@ -21,24 +25,18 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-data class TvChannel(
-    val name: String,
-    val streamUrl: String,
-    val group: String = "",
-    val logo: String = "",
-    val id: String = ""
-)
-
 class MainActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     private var player: ExoPlayer? = null
     private lateinit var status: TextView
-    private lateinit var list: LinearLayout
+    private lateinit var list: ListView
+    private lateinit var adapter: ArrayAdapter<String>
     private lateinit var urlInput: EditText
     private lateinit var playerView: PlayerView
     private lateinit var searchInput: EditText
     private lateinit var groupBar: LinearLayout
     private var allChannels: List<TvChannel> = emptyList()
+    private var displayedChannels: List<TvChannel> = emptyList()
     private var selectedGroup: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,7 +78,7 @@ class MainActivity : Activity() {
         root.addView(load)
 
         status = TextView(this).apply {
-            text = "Carga una lista M3U para ver tus canales."
+            text = "Carga una lista M3U. Las conexiones HTTP no cifradas son menos seguras."
             textSize = 13f
             setTextColor(Color.LTGRAY)
             setPadding(0, 8, 0, 8)
@@ -133,16 +131,22 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
 
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply { addView(list) }
-        root.addView(scroll, LinearLayout.LayoutParams(
+        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
+        list = ListView(this).apply {
+            this.adapter = this@MainActivity.adapter
+            setBackgroundColor(Color.rgb(16, 18, 26))
+            setOnItemClickListener { _: AdapterView<*>, _, position: Int, _ ->
+                displayedChannels.getOrNull(position)?.let { play(it) }
+            }
+        }
+        root.addView(list, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
         setContentView(root)
     }
 
     private fun loadPlaylist(address: String) {
-        if (address.isBlank() || !(address.startsWith("https://") || address.startsWith("http://"))) {
+        if (address.isBlank() || !(address.startsWith("https://", true) || address.startsWith("http://", true))) {
             status.text = "Introduce una dirección HTTP o HTTPS válida."
             return
         }
@@ -154,7 +158,7 @@ class MainActivity : Activity() {
                 connection.connectTimeout = 12000
                 connection.readTimeout = 20000
                 connection.instanceFollowRedirects = true
-                connection.setRequestProperty("User-Agent", "RokkaTV/0.2")
+                connection.setRequestProperty("User-Agent", "RokkaTV/0.3")
                 connection.setRequestProperty("Accept", "application/x-mpegURL, audio/x-mpegurl, */*")
                 val code = connection.responseCode
                 if (code !in 200..299) error("HTTP $code")
@@ -171,7 +175,7 @@ class MainActivity : Activity() {
                     }
                     output.toString(Charsets.UTF_8.name())
                 }
-                val channels = parseM3u(body)
+                val channels = M3uParser.parse(body)
                 runOnUiThread {
                     allChannels = channels
                     selectedGroup = ""
@@ -210,73 +214,43 @@ class MainActivity : Activity() {
         }
 
         val query = if (::searchInput.isInitialized) searchInput.text.toString().trim() else ""
-        val filtered = allChannels.filter { channel ->
+        displayedChannels = allChannels.filter { channel ->
             (selectedGroup.isBlank() || channel.group == selectedGroup) &&
                 (query.isBlank() || channel.name.contains(query, true) || channel.group.contains(query, true))
         }
-        list.removeAllViews()
-        filtered.forEach { channel ->
-            val item = Button(this).apply {
-                text = if (channel.group.isBlank()) channel.name else "${channel.group} · ${channel.name}"
-                isAllCaps = false
-                setOnClickListener { play(channel) }
-            }
-            list.addView(item, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-        }
+        adapter.clear()
+        adapter.addAll(displayedChannels.map { channel ->
+            if (channel.group.isBlank()) channel.name else "${channel.group} · ${channel.name}"
+        })
+        adapter.notifyDataSetChanged()
         if (allChannels.isNotEmpty()) {
-            status.text = "Mostrando ${filtered.size} de ${allChannels.size} canales"
+            status.text = "Mostrando ${displayedChannels.size} de ${allChannels.size} canales"
         }
-    }
-
-    private fun parseM3u(content: String): List<TvChannel> {
-        val result = mutableListOf<TvChannel>()
-        var name: String? = null
-        var group = ""
-        var logo = ""
-        var id = ""
-        val attributePattern = Regex("""([\w-]+)="([^"]*)"""")
-
-        content.lineSequence().forEach { raw ->
-            val line = raw.trim().removePrefix("\uFEFF")
-            when {
-                line.startsWith("#EXTINF", ignoreCase = true) -> {
-                    val metadata = line.substringBefore(',')
-                    name = line.substringAfter(',', "").trim().ifBlank { "Canal" }
-                    val attributes = attributePattern.findAll(metadata).associate { match ->
-                        match.groupValues[1].lowercase() to match.groupValues[2]
-                    }
-                    group = attributes["group-title"].orEmpty()
-                    logo = attributes["tvg-logo"].orEmpty()
-                    id = attributes["tvg-id"].orEmpty()
-                }
-                line.startsWith("#EXTGRP:", ignoreCase = true) -> {
-                    group = line.substringAfter(':').trim()
-                }
-                line.isNotBlank() && !line.startsWith("#") && name != null -> {
-                    if (line.startsWith("http://", true) || line.startsWith("https://", true)) {
-                        result.add(TvChannel(name!!, line, group, logo, id))
-                    }
-                    name = null
-                    group = ""
-                    logo = ""
-                    id = ""
-                }
-            }
-        }
-        return result
     }
 
     private fun play(channel: TvChannel) {
         try {
             if (player == null) {
-                player = ExoPlayer.Builder(this).build().also { playerView.player = it }
+                player = ExoPlayer.Builder(this).build().also { exo ->
+                    playerView.player = exo
+                    exo.addListener(object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            when (playbackState) {
+                                Player.STATE_BUFFERING -> status.text = "Conectando: ${displayedChannels.firstOrNull { it.streamUrl == exo.currentMediaItem?.localConfiguration?.uri.toString() }?.name.orEmpty()}…"
+                                Player.STATE_READY -> status.text = "Reproductor listo."
+                                Player.STATE_ENDED -> status.text = "La transmisión ha terminado."
+                            }
+                        }
+                        override fun onPlayerError(error: PlaybackException) {
+                            status.text = "Error de reproducción: ${error.errorCodeName}"
+                        }
+                    })
+                }
             }
             player?.setMediaItem(MediaItem.fromUri(channel.streamUrl))
             player?.prepare()
             player?.play()
-            status.text = "Reproduciendo: ${channel.name}"
+            status.text = "Conectando: ${channel.name}…"
         } catch (error: Exception) {
             status.text = "No se pudo iniciar este canal."
         }
