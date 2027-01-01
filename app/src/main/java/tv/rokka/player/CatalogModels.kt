@@ -1,6 +1,6 @@
 package tv.rokka.player
 
-import org.json.JSONObject
+import com.google.gson.JsonObject
 
 data class CatalogEpisode(
     val title: String,
@@ -25,39 +25,54 @@ data class CatalogItem(
     val seasons: List<CatalogSeason> = emptyList()
 ) {
     val normalizedType: String
-        get() = type.lowercase().let { if (it == "movie" || it == "pelicula" || it == "película") "movie" else if (it == "series" || it == "serie") "series" else "live" }
+        get() = type.lowercase().let {
+            when (it) {
+                "movie", "pelicula", "película" -> "movie"
+                "series", "serie" -> "series"
+                else -> "live"
+            }
+        }
 
     companion object {
-        fun fromJson(json: JSONObject): CatalogItem {
-            val seasonsJson = json.optJSONArray("seasons")
-            val seasons = buildList {
-                if (seasonsJson != null) for (i in 0 until seasonsJson.length()) {
-                    val season = seasonsJson.optJSONObject(i) ?: continue
-                    val episodesJson = season.optJSONArray("episodes")
-                    val episodes = buildList {
-                        if (episodesJson != null) for (j in 0 until episodesJson.length()) {
-                            val episode = episodesJson.optJSONObject(j) ?: continue
-                            add(CatalogEpisode(
-                                title = episode.optString("title", "Episodio ${j + 1}"),
-                                streamUrl = episode.optString("streamUrl"),
-                                number = episode.optInt("number", j + 1)
-                            ))
-                        }
-                    }
-                    add(CatalogSeason(season.optString("title", "Temporada ${i + 1}"), episodes))
-                }
-            }
+        fun fromJson(json: JsonObject): CatalogItem {
+            val seasons = json.getAsJsonArray("seasons")?.mapIndexedNotNull { index, element ->
+                val season = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapIndexedNotNull null
+                val episodes = season.getAsJsonArray("episodes")?.mapIndexedNotNull { episodeIndex, episodeElement ->
+                    val episode = episodeElement.takeIf { it.isJsonObject }?.asJsonObject
+                        ?: return@mapIndexedNotNull null
+                    CatalogEpisode(
+                        title = episode.string("title").ifBlank { "Episodio ${episodeIndex + 1}" },
+                        streamUrl = episode.string("streamUrl"),
+                        number = episode.int("number", episodeIndex + 1)
+                    )
+                }.orEmpty()
+                CatalogSeason(
+                    title = season.string("title").ifBlank { "Temporada ${index + 1}" },
+                    episodes = episodes
+                )
+            }.orEmpty()
+
             return CatalogItem(
-                id = json.optString("id", json.optString("title")),
-                title = json.optString("title", "Sin título"),
-                type = json.optString("type", "movie"),
-                overview = json.optString("overview"),
-                posterUrl = json.optString("poster"),
-                streamUrl = json.optString("streamUrl"),
-                category = json.optString("category"),
-                year = json.optString("year"),
+                id = json.string("id").ifBlank { json.string("title") },
+                title = json.string("title").ifBlank { "Sin título" },
+                type = json.string("type").ifBlank { "movie" },
+                overview = json.string("overview"),
+                posterUrl = json.string("poster"),
+                streamUrl = json.string("streamUrl"),
+                category = json.string("category"),
+                year = json.string("year"),
                 seasons = seasons
             )
         }
     }
+}
+
+private fun JsonObject.string(name: String): String {
+    val value = get(name) ?: return ""
+    return if (value.isJsonNull || !value.isJsonPrimitive) "" else value.asString
+}
+
+private fun JsonObject.int(name: String, default: Int): Int {
+    val value = get(name) ?: return default
+    return runCatching { value.asInt }.getOrDefault(default)
 }
