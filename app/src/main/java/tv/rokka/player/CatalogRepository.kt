@@ -1,6 +1,6 @@
 package tv.rokka.player
 
-import org.json.JSONObject
+import com.google.gson.JsonParser
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -35,8 +35,9 @@ object CatalogRepository {
                 }
                 output.toString()
             }
+            val result = parse(body)
             lastLoadedJson = body
-            return parse(body)
+            return result
         } finally {
             connection.disconnect()
         }
@@ -46,14 +47,19 @@ object CatalogRepository {
         require(body.toByteArray(Charsets.UTF_8).size <= 5 * 1024 * 1024) {
             "El catálogo supera el límite de 5 MB."
         }
-        val root = JSONObject(body)
-        val items = root.optJSONArray("items") ?: error("El JSON debe contener un arreglo 'items'.")
-        return buildList {
-            for (i in 0 until items.length()) {
-                val item = items.optJSONObject(i) ?: continue
-                val parsed = CatalogItem.fromJson(item)
-                if (parsed.title.isNotBlank()) add(parsed)
-            }
+        val root = try {
+            JsonParser.parseString(body).takeIf { it.isJsonObject }?.asJsonObject
+                ?: error("La raíz del JSON debe ser un objeto.")
+        } catch (error: IllegalStateException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalArgumentException("El catálogo JSON no es válido.", error)
+        }
+        val items = root.getAsJsonArray("items")
+            ?: error("El JSON debe contener un arreglo 'items'.")
+        return items.mapNotNull { element ->
+            if (!element.isJsonObject) return@mapNotNull null
+            CatalogItem.fromJson(element.asJsonObject).takeIf { it.title.isNotBlank() }
         }
     }
 }
