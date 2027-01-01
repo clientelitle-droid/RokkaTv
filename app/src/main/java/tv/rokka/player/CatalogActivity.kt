@@ -74,6 +74,9 @@ class CatalogActivity : Activity() {
                 connectCatalog(url)
             }
         })
+        root.addView(makeButton("IMPORTAR CATÁLOGO JSON DESDE ARCHIVO") {
+            openCatalogPicker()
+        })
         status = TextView(this).apply {
             text = "El catálogo todavía no está conectado. Añade la URL de una API autorizada para cargar películas, series, temporadas y episodios."
             textSize = 12f
@@ -106,8 +109,69 @@ class CatalogActivity : Activity() {
         }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        val cachedCatalog = prefs.getString("catalog_json_cache", null)
+        if (!cachedCatalog.isNullOrBlank()) {
+            try {
+                allItems = CatalogRepository.parse(cachedCatalog)
+                render()
+                status.text = "Catálogo guardado: ${allItems.size} elementos."
+            } catch (_: Exception) {
+                status.text = "El catálogo guardado no se pudo recuperar. Importa un JSON válido."
+            }
+        }
         val savedEndpoint = prefs.getString("endpoint", "").orEmpty()
         if (savedEndpoint.isNotBlank()) connectCatalog(savedEndpoint)
+    }
+
+    private val openCatalogRequest = 4207
+
+    private fun openCatalogPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+        }
+        try {
+            startActivityForResult(intent, openCatalogRequest)
+        } catch (_: Exception) {
+            status.text = "No se pudo abrir el selector de archivos."
+        }
+    }
+
+    @Deprecated("Using the platform document picker for compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != openCatalogRequest || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        status.text = "Leyendo catálogo JSON…"
+        io.execute {
+            try {
+                val body = contentResolver.openInputStream(uri)?.use { input ->
+                    val output = StringBuilder()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 5 * 1024 * 1024) { "El catálogo supera el límite de 5 MB." }
+                        output.append(String(buffer, 0, count, Charsets.UTF_8))
+                    }
+                    output.toString()
+                } ?: error("No se pudo abrir el archivo.")
+                val result = CatalogRepository.parse(body)
+                runOnUiThread {
+                    allItems = result
+                    getSharedPreferences("rokka_catalog", MODE_PRIVATE).edit()
+                        .putString("catalog_json_cache", body).apply()
+                    render()
+                    status.text = "Catálogo importado: ${result.size} elementos."
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "No se pudo importar: ${e.message ?: "JSON no válido"}"
+                }
+            }
+        }
     }
 
     private fun connectCatalog(url: String) {
@@ -117,6 +181,8 @@ class CatalogActivity : Activity() {
                 val result = CatalogRepository.load(url)
                 runOnUiThread {
                     allItems = result
+                    getSharedPreferences("rokka_catalog", MODE_PRIVATE).edit()
+                        .putString("catalog_json_cache", CatalogRepository.lastLoadedJson).apply()
                     render()
                     status.text = "Catálogo recibido: ${result.size} elementos."
                 }
